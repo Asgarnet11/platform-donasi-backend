@@ -1,0 +1,273 @@
+basePath: /v1
+definitions:
+  domain.Payout:
+    properties:
+      amount:
+        format: float64
+        type: number
+      createdAt:
+        type: string
+      creatorID:
+        type: string
+      destinationAccountHolderName:
+        type: string
+      destinationAccountNumber:
+        type: string
+      destinationBankCode:
+        type: string
+      failureReason:
+        type: string
+      gatewayDisbursementID:
+        type: string
+      id:
+        type: string
+      status:
+        type: string
+      updatedAt:
+        type: string
+      walletID:
+        type: string
+    type: object
+  domain.User:
+    properties:
+      created_at:
+        type: string
+      description:
+        type: string
+      display_name:
+        type: string
+      email:
+        type: string
+      id:
+        type: string
+      profile_picture_url:
+        type: string
+      role:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  http.loginRequest:
+    properties:
+      email:
+        type: string
+      password:
+        type: string
+    required:
+    - email
+    - password
+    type: object
+  http.registerRequest:
+    properties:
+      email:
+        type: string
+      password:
+        minLength: 8
+        type: string
+    required:
+    - email
+    - password
+    type: object
+  http.requestPayoutRequest:
+    properties:
+      account_name:
+        type: string
+      account_number:
+        type: string
+      amount:
+        type: number
+      bank_code:
+        type: string
+    required:
+    - account_name
+    - account_number
+    - amount
+    - bank_code
+    type: object
+  http.updateProfileRequest:
+    properties:
+      description:
+        type: string
+      display_name:
+        type: string
+      profile_picture_url:
+        type: string
+    type: object
+host: localhost:8080
+info:
+  contact:
+    email: support@example.com
+    name: API Support
+  description: API Service untuk platform donasi global. Backend ini mengelola semua
+    logika bisnis dari pengguna, donasi, hingga payout.
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+  title: Platform Donasi API
+  version: "1.0"
+paths:
+  /api/payouts:
+    post:
+      consumes:
+      - application/json
+      description: Memungkinkan kreator yang login untuk meminta penarikan dana dari
+        dompet mereka.
+      parameters:
+      - description: Detail Permintaan Payout
+        in: body
+        name: payout
+        required: true
+        schema:
+          $ref: '#/definitions/http.requestPayoutRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/domain.Payout'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "422":
+          description: 'Gagal diproses (misal: saldo tidak cukup)'
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - ApiKeyAuth: []
+      summary: Request a payout
+      tags:
+      - Payouts
+  /api/profile/me:
+    get:
+      description: Mendapatkan detail profil dari pengguna yang sedang login.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.User'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - ApiKeyAuth: []
+      summary: Get my profile
+      tags:
+      - Profile
+    put:
+      consumes:
+      - application/json
+      description: Memperbarui detail profil (nama, deskripsi) dari pengguna yang
+        sedang login.
+      parameters:
+      - description: Informasi Profil yang Diupdate
+        in: body
+        name: profile
+        required: true
+        schema:
+          $ref: '#/definitions/http.updateProfileRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.User'
+        "400":
+          description: Input tidak valid
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - ApiKeyAuth: []
+      summary: Update my profile
+      tags:
+      - Profile
+  /auth/login:
+    post:
+      consumes:
+      - application/json
+      description: Login untuk mendapatkan token JWT.
+      parameters:
+      - description: Kredensial Login
+        in: body
+        name: credentials
+        required: true
+        schema:
+          $ref: '#/definitions/http.loginRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 'Contoh: {\"token\": \"jwt.token.string\"}'
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Email atau password salah
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Login user
+      tags:
+      - Auth
+  /auth/register:
+    post:
+      consumes:
+      - application/json
+      description: Membuat akun pengguna baru untuk seorang kreator.
+      parameters:
+      - description: Informasi Registrasi Pengguna
+        in: body
+        name: user
+        required: true
+        schema:
+          $ref: '#/definitions/http.registerRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/domain.User'
+        "400":
+          description: Input tidak valid
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Error Internal Server
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Register a new user
+      tags:
+      - Auth
+securityDefinitions:
+  ApiKeyAuth:
+    description: Masukkan token JWT dengan format 'Bearer {token}'
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"
