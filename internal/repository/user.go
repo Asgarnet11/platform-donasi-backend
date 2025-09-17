@@ -11,4 +11,5 @@ type UserRepository interface {
 	FindByID(ctx context.Context, id string) (*domain.User, error)
 	Update(ctx context.Context, user *domain.User) error
 	FindByDisplayName(ctx context.Context, displayName string) (*domain.User, error)
+	FindAll(ctx context.Context) ([]domain.User, error) // <-- TAMBAHKAN INI
 }

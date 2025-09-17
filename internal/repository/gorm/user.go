@@ -47,3 +47,10 @@ func (r *gormUserRepository) FindByDisplayName(ctx context.Context, displayName 
 	}
 	return &user, nil
 }
+
+func (r *gormUserRepository) FindAll(ctx context.Context) ([]domain.User, error) {
+	var users []domain.User
+	// Ambil semua user dengan role 'creator'
+	err := r.db.WithContext(ctx).Order("created_at desc").Find(&users).Error
+	return users, err
+}

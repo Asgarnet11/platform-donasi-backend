@@ -1,71 +1,65 @@
 package usecase
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"os"
+	"log"
 	"platform-donasi/backend/internal/domain"
 	"platform-donasi/backend/internal/repository"
-
-	// "platform-donasi/backend/internal/usecase"
 	"time"
-
-	"log"
 
 	"github.com/google/uuid"
 )
 
+// TransactionUsecase menangani semua logika bisnis yang terkait dengan transaksi donasi.
 type TransactionUsecase struct {
-	userRepo      repository.UserRepository
-	transRepo     repository.TransactionRepository
-	ledgerUsecase *LedgerUsecase
+	userRepo        repository.UserRepository
+	transRepo       repository.TransactionRepository
+	ledgerUsecase   *LedgerUsecase
+	paymentGateways map[string]repository.Gateway // Menyimpan semua gateway yang tersedia
 }
 
-type xenditInvoiceRequest struct {
-	ExternalID  string  `json:"external_id"`
-	Amount      float32 `json:"amount"`
-	Description string  `json:"description"`
+// NewTransactionUsecase membuat instance TransactionUsecase baru.
+// Sekarang menerima map dari semua payment gateway yang didukung.
+func NewTransactionUsecase(
+	ur repository.UserRepository,
+	tr repository.TransactionRepository,
+	lu *LedgerUsecase,
+	gateways map[string]repository.Gateway,
+) *TransactionUsecase {
+	return &TransactionUsecase{
+		userRepo:        ur,
+		transRepo:       tr,
+		ledgerUsecase:   lu,
+		paymentGateways: gateways,
+	}
 }
 
-type xenditInvoiceResponse struct {
-	ID         string `json:"id"`
-	InvoiceURL string `json:"invoice_url"`
-	Status     string `json:"status"`
-}
-
+// CreateDonationInput mendefinisikan data yang dibutuhkan untuk membuat donasi baru.
 type CreateDonationInput struct {
 	CreatorDisplayName string
 	DonorName          string
 	Amount             float64
 	Message            string
+	PaymentGateway     string // "xendit", "midtrans", dll.
 }
 
-type XenditCallbackPayload struct {
-	ID         string  `json:"id"`
-	ExternalID string  `json:"external_id"`
-	Amount     float64 `json:"amount"`
-	Status     string  `json:"status"` // Akan berisi "PAID"
-}
-
-func NewTransactionUsecase(ur repository.UserRepository, tr repository.TransactionRepository, lu *LedgerUsecase) *TransactionUsecase {
-	return &TransactionUsecase{
-		userRepo:      ur,
-		transRepo:     tr,
-		ledgerUsecase: lu,
-	}
-}
-
+// CreateDonation membuat catatan transaksi baru dan meminta invoice dari payment gateway yang dipilih.
 func (uc *TransactionUsecase) CreateDonation(ctx context.Context, input CreateDonationInput) (string, error) {
+	// 1. Pilih gateway dari map berdasarkan nama yang diberikan
+	gateway, ok := uc.paymentGateways[input.PaymentGateway]
+	if !ok {
+		return "", errors.New("payment gateway not supported")
+	}
+
+	// 2. Temukan kreator yang dituju
 	creator, err := uc.userRepo.FindByDisplayName(ctx, input.CreatorDisplayName)
 	if err != nil {
 		return "", errors.New("creator not found")
 	}
 
+	// 3. Buat objek transaksi awal
 	transaction := &domain.Transaction{
 		ID:             uuid.NewString(),
 		CreatorID:      creator.ID,
@@ -73,97 +67,81 @@ func (uc *TransactionUsecase) CreateDonation(ctx context.Context, input CreateDo
 		Amount:         input.Amount,
 		Message:        input.Message,
 		Status:         "pending",
-		PaymentGateway: "xendit",
+		PaymentGateway: input.PaymentGateway,
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
 	}
 
-	// 1. Siapkan body request dalam format JSON
-	reqBody := xenditInvoiceRequest{
-		ExternalID:  transaction.ID,
-		Amount:      float32(transaction.Amount),
-		Description: "Donasi untuk " + *creator.DisplayName,
+	// 4. Siapkan input untuk memanggil metode CreateInvoice dari interface universal
+	invoiceInput := repository.CreateInvoiceInput{
+		TransactionID: transaction.ID,
+		Amount:        transaction.Amount,
+		CreatorName:   *creator.DisplayName,
+		DonorName:     transaction.DonorName,
 	}
-	jsonData, err := json.Marshal(reqBody)
+	invoiceOutput, err := gateway.CreateInvoice(invoiceInput)
 	if err != nil {
-		return "", fmt.Errorf("failed to marshal request: %w", err)
+		return "", fmt.Errorf("failed to create invoice from gateway: %w", err)
 	}
 
-	// 2. Buat HTTP request baru
-	url := "https://api.xendit.co/v2/invoices"
-	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(jsonData))
-	if err != nil {
-		return "", fmt.Errorf("failed to create http request: %w", err)
-	}
+	// 5. Lengkapi detail transaksi dengan respons dari gateway
+	transaction.GatewayTransactionID = invoiceOutput.GatewayTransactionID
+	transaction.PaymentURL = invoiceOutput.PaymentURL
 
-	// 3. Set header yang diperlukan (Otentikasi)
-	req.Header.Set("Content-Type", "application/json")
-	// Otentikasi Basic Auth, username adalah secret key, password dikosongkan
-	req.SetBasicAuth(os.Getenv("XENDIT_SECRET_KEY"), "")
-
-	// 4. Kirim request
-	client := &http.Client{}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("failed to send request to xendit: %w", err)
-	}
-	defer resp.Body.Close()
-
-	respBody, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("xendit returned an error: %s", string(respBody))
-	}
-
-	// 5. Decode response JSON dari Xendit
-	var xenditResp xenditInvoiceResponse
-	if err := json.Unmarshal(respBody, &xenditResp); err != nil {
-		return "", fmt.Errorf("failed to unmarshal xendit response: %w", err)
-	}
-
-	// 6. Simpan hasilnya ke database
-	transaction.GatewayTransactionID = xenditResp.ID
-	transaction.PaymentURL = xenditResp.InvoiceURL
+	// 6. Simpan transaksi ke database
 	if err := uc.transRepo.Save(ctx, transaction); err != nil {
-		return "", err
+		return "", fmt.Errorf("failed to save transaction: %w", err)
 	}
 
 	return transaction.PaymentURL, nil
 }
 
+// XenditCallbackPayload mendefinisikan struktur data yang diterima dari webhook Xendit.
+type XenditCallbackPayload struct {
+	ID         string  `json:"id"`
+	ExternalID string  `json:"external_id"`
+	Amount     float64 `json:"amount"`
+	Status     string  `json:"status"` // Akan berisi "PAID"
+}
+
+// ProcessPaymentCallback memproses notifikasi webhook dari payment gateway.
 func (uc *TransactionUsecase) ProcessPaymentCallback(ctx context.Context, payload XenditCallbackPayload) error {
-	// 1. Cari transaksi di database kita menggunakan ExternalID dari Xendit
+	// 1. Cari transaksi di database kita menggunakan ExternalID
 	transaction, err := uc.transRepo.FindByID(ctx, payload.ExternalID)
 	if err != nil {
-		return fmt.Errorf("transaction not found: %s", payload.ExternalID)
+		return fmt.Errorf("transaction not found with id: %s", payload.ExternalID)
 	}
 
-	// 2. Lakukan validasi
+	// 2. Lakukan validasi untuk mencegah pemrosesan ganda atau status yang salah
 	if transaction.Status == "paid" {
-		// Transaksi sudah diproses, abaikan callback ini untuk mencegah duplikasi
-		return nil
+		log.Printf("Webhook ignored: Transaction %s already processed.", transaction.ID)
+		return nil // Transaksi sudah lunas, abaikan callback ini.
 	}
 	if payload.Status != "PAID" {
-		// Jika statusnya bukan PAID, kita bisa update jadi 'failed' atau abaikan
 		transaction.Status = "failed"
+		log.Printf("Webhook received for transaction %s with non-PAID status: %s", transaction.ID, payload.Status)
 		return uc.transRepo.Update(ctx, transaction)
 	}
 
 	// 3. Update status transaksi menjadi "paid"
 	transaction.Status = "paid"
 	transaction.UpdatedAt = time.Now()
-
 	if err := uc.transRepo.Update(ctx, transaction); err != nil {
-		return err
+		return fmt.Errorf("failed to update transaction status for id %s: %w", transaction.ID, err)
 	}
 
+	// 4. Panggil LedgerUsecase untuk menambahkan saldo ke dompet kreator
 	if err := uc.ledgerUsecase.CreditDonationToWallet(ctx, transaction); err != nil {
-		// Handle error, mungkin kirim notifikasi ke admin
+		// Ini adalah error kritis, karena pembayaran berhasil tapi saldo tidak masuk.
+		// Perlu ada mekanisme logging atau alert untuk admin.
 		log.Printf("CRITICAL: Failed to credit wallet for transaction %s: %v", transaction.ID, err)
-		return err
+		return fmt.Errorf("CRITICAL: payment successful but failed to credit wallet for transaction id %s: %w", transaction.ID, err)
 	}
 
-	// TODO: Di sinilah kita akan menambahkan logika untuk memasukkan
-	// dana ke saldo/wallet kreator pada langkah selanjutnya.
-
+	log.Printf("Successfully processed payment for transaction %s", transaction.ID)
 	return nil
+}
+
+func (uc *TransactionUsecase) GetDonationsForCreator(ctx context.Context, creatorID string) ([]domain.Transaction, error) {
+	return uc.transRepo.FindByCreatorID(ctx, creatorID)
 }

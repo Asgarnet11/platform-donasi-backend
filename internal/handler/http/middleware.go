@@ -42,12 +42,14 @@ func AuthMiddleware() gin.HandlerFunc {
 			return
 		}
 
-		// 4. Jika token valid, ekstrak claims dan teruskan ke handler selanjutnya
 		if claims, ok := token.Claims.(jwt.MapClaims); ok && token.Valid {
-			// Simpan user ID di dalam context Gin agar bisa diakses oleh handler
 			userID := claims["sub"].(string)
+			role := claims["role"].(string)
+
 			c.Set("userID", userID)
-			c.Next() // Lanjutkan ke handler selanjutnya
+			c.Set("role", role)
+
+			c.Next()
 		} else {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Invalid token claims"})
 			return
@@ -62,6 +64,18 @@ func XenditWebhookMiddleware() gin.HandlerFunc {
 
 		if callbackToken != expectedToken {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Invalid callback token"})
+			return
+		}
+		c.Next()
+	}
+}
+
+func AdminMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		// Ambil role dari context, yang sudah di-set oleh AuthMiddleware
+		role, exists := c.Get("role")
+		if !exists || role.(string) != "admin" {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "Forbidden: Admin access required"})
 			return
 		}
 		c.Next()

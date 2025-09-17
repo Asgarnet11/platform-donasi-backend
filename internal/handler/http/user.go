@@ -1,6 +1,7 @@
 package http
 
 import (
+	"errors"
 	"net/http"
 	"platform-donasi/backend/internal/usecase"
 
@@ -8,11 +9,15 @@ import (
 )
 
 type UserHandler struct {
-	userUsecase *usecase.UserUsecase
+	userUsecase  *usecase.UserUsecase
+	transUsecase *usecase.TransactionUsecase
 }
 
-func NewUserHandler(uc *usecase.UserUsecase) *UserHandler {
-	return &UserHandler{userUsecase: uc}
+func NewUserHandler(uc *usecase.UserUsecase, tc *usecase.TransactionUsecase) *UserHandler { // <-- Update signature
+	return &UserHandler{
+		userUsecase:  uc,
+		transUsecase: tc,
+	}
 }
 
 // Struct untuk request body
@@ -203,4 +208,74 @@ func (h *UserHandler) RequestPayout(c *gin.Context) {
 	}
 
 	APIResponse(c, "Payout request created successfully", http.StatusCreated, payout)
+}
+
+// @Summary Get my wallet
+// @Description Mendapatkan detail dompet dan saldo dari pengguna yang sedang login.
+// @Tags Wallet
+// @Produce json
+// @Security ApiKeyAuth
+// @Success 200 {object} domain.Wallet
+// @Failure 401 {object} map[string]string "Unauthorized"
+// @Failure 404 {object} map[string]string "Wallet not found"
+// @Router /api/wallet [get]
+func (h *UserHandler) GetMyWallet(c *gin.Context) {
+	userID, _ := c.Get("userID")
+
+	wallet, err := h.userUsecase.LedgerUsecase.GetWalletByUserID(c.Request.Context(), userID.(string))
+	if err != nil {
+		APIError(c, "Wallet not found", http.StatusNotFound, err)
+		return
+	}
+
+	APIResponse(c, "Wallet retrieved successfully", http.StatusOK, wallet)
+}
+
+// @Summary Get my transactions
+// @Description Mendapatkan riwayat donasi yang diterima oleh pengguna yang sedang login.
+// @Tags Transactions
+// @Produce json
+// @Security ApiKeyAuth
+// @Success 200 {array} domain.Transaction
+// @Failure 401 {object} map[string]string "Unauthorized"
+// @Router /api/transactions [get]
+func (h *UserHandler) GetMyTransactions(c *gin.Context) {
+	userID, _ := c.Get("userID")
+
+	// Pemanggilan ini sekarang sudah benar
+	transactions, err := h.transUsecase.GetDonationsForCreator(c.Request.Context(), userID.(string))
+	if err != nil {
+		APIError(c, "Failed to retrieve transactions", http.StatusInternalServerError, err)
+		return
+	}
+	APIResponse(c, "Transactions retrieved successfully", http.StatusOK, transactions)
+}
+
+// @Summary Get my payout history
+// @Description Mendapatkan riwayat permintaan payout dari pengguna yang sedang login.
+// @Tags Payouts
+// @Produce json
+// @Security ApiKeyAuth
+// @Success 200 {array} domain.Payout
+// @Failure 401 {object} map[string]string "Unauthorized"
+// @Failure 500 {object} map[string]string "Internal Server Error"
+// @Router /api/payouts [get]
+func (h *UserHandler) GetMyPayouts(c *gin.Context) {
+	// 1. Ambil userID dari context yang di-set oleh middleware otentikasi
+	userID, exists := c.Get("userID")
+	if !exists {
+		APIError(c, "Unauthorized", http.StatusUnauthorized, errors.New("user ID not found in context"))
+		return
+	}
+
+	// 2. Panggil usecase untuk mengambil data riwayat payout
+	// Asumsi: UserUsecase memiliki akses ke LedgerUsecase
+	payouts, err := h.userUsecase.LedgerUsecase.GetPayoutHistoryForUser(c.Request.Context(), userID.(string))
+	if err != nil {
+		APIError(c, "Failed to retrieve payout history", http.StatusInternalServerError, err)
+		return
+	}
+
+	// 3. Kirim respons sukses dengan data riwayat payout
+	APIResponse(c, "Payout history retrieved successfully", http.StatusOK, payouts)
 }

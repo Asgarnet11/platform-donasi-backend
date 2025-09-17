@@ -83,3 +83,18 @@ func (h *PublicHandler) CreateDonation(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{"payment_url": paymentURL})
 }
+
+// @Summary Get all creators
+// @Description Mendapatkan daftar semua kreator yang terdaftar.
+// @Tags Public
+// @Produce json
+// @Success 200 {array} domain.User
+// @Router /creators [get]
+func (h *PublicHandler) GetAllCreators(c *gin.Context) {
+	users, err := h.userUsecase.GetAllCreators(c.Request.Context())
+	if err != nil {
+		APIError(c, "Failed to get creators", http.StatusInternalServerError, err)
+		return
+	}
+	APIResponse(c, "Creators retrieved successfully", http.StatusOK, users)
+}

@@ -11,6 +11,8 @@ import (
 	"os"
 	"strconv"
 
+	"strings"
+
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
@@ -59,13 +61,18 @@ func (uc *UserUsecase) Register(ctx context.Context, input RegisterUserInput) (*
 	}
 
 	// 3. Buat entitas domain
+	// Buat display name default dari email
+	emailParts := strings.Split(input.Email, "@")
+	defaultDisplayName := emailParts[0]
+
 	user := &domain.User{
-		ID:        uuid.NewString(),
-		Email:     input.Email,
-		Password:  string(hashedPassword),
-		Role:      "creator", // Default role
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
+		ID:          uuid.NewString(),
+		Email:       input.Email,
+		Password:    string(hashedPassword),
+		Role:        "creator",
+		DisplayName: &defaultDisplayName, // <-- Perbaikan ada di sini
+		CreatedAt:   time.Now(),
+		UpdatedAt:   time.Now(),
 	}
 
 	// 4. Simpan ke database melalui repository
@@ -73,9 +80,8 @@ func (uc *UserUsecase) Register(ctx context.Context, input RegisterUserInput) (*
 		return nil, err
 	}
 
+	// BUAT WALLET UNTUK USER BARU
 	if err := uc.LedgerUsecase.CreateWalletForUser(ctx, user); err != nil {
-		// Handle error, mungkin hapus user yang baru dibuat atau log saja
-		// Untuk sekarang, kita log saja
 		log.Printf("Failed to create wallet for user %s: %v", user.ID, err)
 	}
 
@@ -153,4 +159,8 @@ func (uc *UserUsecase) GetCreatorProfileByDisplayName(ctx context.Context, displ
 		return nil, errors.New("creator not found")
 	}
 	return user, nil
+}
+
+func (uc *UserUsecase) GetAllCreators(ctx context.Context) ([]domain.User, error) {
+	return uc.userRepo.FindAll(ctx)
 }
